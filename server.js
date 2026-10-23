@@ -128,18 +128,18 @@ const server = http.createServer((req, res) => {
   const u = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
   const p = u.pathname;
 
-  if (p === '/api/dates') {
+  if (p === '/api/logsite/dates') {
     return json(res, 200, { dir: LOG_DIR, dates: listDates(), now: Date.now() });
   }
 
-  if (p === '/api/logs') {
+  if (p === '/api/logsite/logs') {
     const date = u.searchParams.get('date');
     const lines = date ? readLog(date) : null;
     if (!lines) return json(res, 404, { error: '未找到该日期的日志', date });
     return json(res, 200, { date, total: lines.length, lines });
   }
 
-  if (p === '/api/search') {
+  if (p === '/api/logsite/search') {
     // 全库搜索：跨所有日期查找（q=关键词，type=可选类型过滤）
     const q = (u.searchParams.get('q') || '').trim().toLowerCase();
     const type = u.searchParams.get('type') || '';
@@ -155,7 +155,8 @@ const server = http.createServer((req, res) => {
     return json(res, 200, { q, total: results.length, lines: results });
   }
 
-  // 静态文件
+  // 静态文件（/logsite 与 / 等价）
+  if (p === '/logsite' || p === '/logsite.html') p = '/';
   let file = p === '/' ? '/index.html' : p;
   file = path.normalize(file).replace(/^([.][.][\\/])+/, '');
   const full = path.join(PUBLIC_DIR, file);

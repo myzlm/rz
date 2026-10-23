@@ -305,6 +305,22 @@ const state = {
 
 const $ = id => document.getElementById(id);
 const esc = s => s.replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+// ---------- API 地址：主接口为后端公网域名，同源自动回退 ----------
+const API_PRIMARY = 'https://myzlm.serveousercontent.com';
+let API_BASE = API_PRIMARY;
+async function apiFetch(path) {
+  try {
+    return await fetch(API_BASE + path);
+  } catch (e) {
+    if (API_BASE !== '') {
+      API_BASE = '';   // 主接口不可达 → 回退同源（本机调试 / 后端自带页面）
+      updateStatus('主接口不可达，已切换同源接口');
+      return fetch(path);
+    }
+    throw e;
+  }
+}
 const fmtSize = n => n < 1024 ? n + ' B' : n < 1048576 ? (n/1024).toFixed(1) + ' KB' : (n/1048576).toFixed(1) + ' MB';
 const fmtTime = ts => new Date(ts).toLocaleTimeString('zh-CN', { hour12: false });
 
@@ -316,7 +332,7 @@ const TYPE_DEFS = [
 
 // ---------- 数据获取 ----------
 async function fetchDates() {
-  const r = await fetch('/api/dates');
+  const r = await apiFetch('/api/logsite/dates');
   const data = await r.json();
   $('dirText').textContent = '日志目录：' + data.dir;
   state.dates = data.dates;
@@ -330,7 +346,7 @@ async function fetchDates() {
 }
 
 async function fetchLogs(date, scrollToBottom) {
-  const r = await fetch('/api/logs?date=' + date);
+  const r = await apiFetch('/api/logsite/logs?date=' + date);
   if (!r.ok) { state.lines = []; renderLogs(); return; }
   const data = await r.json();
   const prevCount = state.lines.length;
@@ -430,7 +446,7 @@ async function doGlobalSearch() {
   if (!kw) { state.globalResults = null; renderLogs(); return; }
   updateStatus('正在搜索全部日志…');
   try {
-    const r = await fetch('/api/search?q=' + encodeURIComponent(kw));
+    const r = await apiFetch('/api/logsite/search?q=' + encodeURIComponent(kw));
     if (!r.ok) throw 0;
     const data = await r.json();
     // 仅当关键词未变时采纳结果（防止快速输入时的竞态）
