@@ -1,0 +1,156 @@
+/**
+ * 后端日志查看站（零依赖，仅用 Node 内置模块）
+ * 读取 D:\wj\logs\drive_log_YYYY-MM-DD.txt 并以网页形式美观展示
+ *
+ * 启动：node server.js
+ * 环境变量：
+ *   PORT     监听端口，默认 3002
+ *   LOG_DIR  日志目录，默认自动探测 D:\wj\logs
+ *   HOST     监听地址，默认 0.0.0.0
+ */
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+
+const PORT = Number(process.env.PORT || 3002);
+const HOST = process.env.HOST || '0.0.0.0';
+
+// ---- 日志目录探测 ----
+function resolveLogDir() {
+  const candidates = [
+    process.env.LOG_DIR,
+    'D:\\wj\\logs',
+    path.join(__dirname, '..', 'wj', 'logs'),
+    path.join(__dirname, 'logs'),
+  ].filter(Boolean);
+  for (const dir of candidates) {
+    try { if (fs.statSync(dir).isDirectory()) return dir; } catch (_) {}
+  }
+  return candidates[0];
+}
+const LOG_DIR = resolveLogDir();
+const PUBLIC_DIR = path.join(__dirname, 'public');
+
+// ---- 日志解析 ----
+// 格式：[2026-10-02 16:09:08.526] 🚀 后端启动 端口 3971 环境 production
+const LINE_RE = /^\[(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2}(?:\.\d+)?)\]\s*(.*)$/;
+
+const TYPE_MAP = [
+  ['🚀', 'start',  '启动'],
+  ['📥', 'download', '下载'],
+  ['📤', 'upload', '上传'],
+  ['📁', 'upload', '上传'],
+  ['✅', 'done',   '完成'],
+  ['⚠️', 'warn',   '警告'],
+  ['⚠',  'warn',   '警告'],
+  ['🗑',  'delete', '删除'],
+  ['❌', 'error',  '错误'],
+  ['🧹', 'clean',  '清理'],
+];
+
+function classify(msg) {
+  for (const [emoji, key, label] of TYPE_MAP) {
+    if (msg.startsWith(emoji) || msg.includes(emoji)) {
+      return { type: key, label, emoji };
+    }
+  }
+  return { type: 'other', label: '其他', emoji: '📄' };
+}
+
+function parseFile(content) {
+  const lines = [];
+  for (const raw of content.split(/\r?\n/)) {
+    if (!raw.trim()) continue;
+    const m = LINE_RE.exec(raw);
+    if (m) {
+      const c = classify(m[3]);
+      lines.push({ time: m[2], date: m[1], msg: m[3], type: c.type, label: c.label, emoji: c.emoji });
+    } else {
+      lines.push({ time: '', date: '', msg: raw, type: 'other', label: '其他', emoji: '📄' });
+    }
+  }
+  return lines;
+}
+
+// ---- 解析缓存（按 mtime 失效） ----
+const cache = new Map(); // file -> { mtime, lines }
+
+function readLog(date) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
+  const file = path.join(LOG_DIR, `drive_log_${date}.txt`);
+  let st;
+  try { st = fs.statSync(file); } catch (_) { return null; }
+  const hit = cache.get(file);
+  if (hit && hit.mtime === st.mtimeMs) return hit.lines;
+  const lines = parseFile(fs.readFileSync(file, 'utf8'));
+  cache.set(file, { mtime: st.mtimeMs, lines });
+  if (cache.size > 50) cache.delete(cache.keys().next().value);
+  return lines;
+}
+
+// ---- API ----
+function json(res, code, data) {
+  const body = JSON.stringify(data);
+  res.writeHead(code, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Access-Control-Allow-Origin': '*',
+    'Cache-Control': 'no-store',
+  });
+  res.end(body);
+}
+
+function listDates() {
+  let files = [];
+  try {
+    files = fs.readdirSync(LOG_DIR)
+      .filter(f => /^drive_log_(\d{4}-\d{2}-\d{2})\.txt$/.test(f));
+  } catch (_) {}
+  return files.map(f => {
+    const date = f.match(/^drive_log_(\d{4}-\d{2}-\d{2})\.txt$/)[1];
+    const st = fs.statSync(path.join(LOG_DIR, f));
+    const lines = readLog(date) || [];
+    const counts = {};
+    for (const l of lines) counts[l.type] = (counts[l.type] || 0) + 1;
+    return { date, size: st.size, count: lines.length, counts, mtime: st.mtimeMs };
+  }).sort((a, b) => b.date.localeCompare(a.date));
+}
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.ico': 'image/x-icon',
+};
+
+const server = http.createServer((req, res) => {
+  const u = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+  const p = u.pathname;
+
+  if (p === '/api/dates') {
+    return json(res, 200, { dir: LOG_DIR, dates: listDates(), now: Date.now() });
+  }
+
+  if (p === '/api/logs') {
+    const date = u.searchParams.get('date');
+    const lines = date ? readLog(date) : null;
+    if (!lines) return json(res, 404, { error: '未找到该日期的日志', date });
+    return json(res, 200, { date, total: lines.length, lines });
+  }
+
+  // 静态文件
+  let file = p === '/' ? '/index.html' : p;
+  file = path.normalize(file).replace(/^([.][.][\\/])+/, '');
+  const full = path.join(PUBLIC_DIR, file);
+  if (!full.startsWith(PUBLIC_DIR)) { res.writeHead(403); return res.end('Forbidden'); }
+  fs.readFile(full, (err, data) => {
+    if (err) { res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }); return res.end('404 Not Found'); }
+    res.writeHead(200, { 'Content-Type': MIME[path.extname(full)] || 'application/octet-stream' });
+    res.end(data);
+  });
+});
+
+server.listen(PORT, HOST, () => {
+  console.log(`[日志站] 已启动 http://localhost:${PORT}  日志目录: ${LOG_DIR}`);
+});

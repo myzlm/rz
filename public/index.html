@@ -1,0 +1,448 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>后端日志 · 实时监控</title>
+<style>
+:root {
+  --bg: #0b0f17;
+  --bg2: #0f1522;
+  --panel: rgba(255,255,255,.04);
+  --panel-border: rgba(255,255,255,.08);
+  --text: #e6ebf4;
+  --text-dim: #8b94a7;
+  --text-faint: #5b6478;
+  --accent: #5b8cff;
+  --accent2: #8b6cff;
+  --green: #3ddc97;
+  --yellow: #ffc857;
+  --red: #ff6b6b;
+  --cyan: #4dd6e8;
+  --purple: #b18cff;
+  --mono: "Cascadia Mono", "JetBrains Mono", Consolas, "Courier New", monospace;
+}
+* { margin: 0; padding: 0; box-sizing: border-box; }
+html, body { height: 100%; }
+body {
+  font-family: -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+  background:
+    radial-gradient(1200px 600px at 80% -10%, rgba(91,140,255,.12), transparent 60%),
+    radial-gradient(900px 500px at 10% 110%, rgba(139,108,255,.10), transparent 60%),
+    var(--bg);
+  color: var(--text);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* ---------- 顶栏 ---------- */
+header {
+  display: flex; align-items: center; gap: 16px;
+  padding: 14px 22px;
+  border-bottom: 1px solid var(--panel-border);
+  background: rgba(11,15,23,.7);
+  backdrop-filter: blur(12px);
+  flex-shrink: 0;
+}
+.logo {
+  width: 38px; height: 38px; border-radius: 11px;
+  background: linear-gradient(135deg, var(--accent), var(--accent2));
+  display: grid; place-items: center;
+  font-size: 19px;
+  box-shadow: 0 4px 18px rgba(91,140,255,.35);
+  flex-shrink: 0;
+}
+.title-block h1 { font-size: 16px; font-weight: 700; letter-spacing: .5px; }
+.title-block p { font-size: 11.5px; color: var(--text-dim); margin-top: 2px; }
+.header-right { margin-left: auto; display: flex; align-items: center; gap: 12px; }
+.live-dot {
+  width: 8px; height: 8px; border-radius: 50%; background: var(--green);
+  box-shadow: 0 0 8px var(--green);
+  animation: pulse 1.6s infinite;
+}
+@keyframes pulse { 50% { opacity: .35; } }
+.status-text { font-size: 12px; color: var(--text-dim); }
+.switch {
+  position: relative; width: 42px; height: 23px; border-radius: 20px;
+  background: rgba(255,255,255,.12); cursor: pointer; transition: .25s;
+  flex-shrink: 0;
+}
+.switch.on { background: linear-gradient(135deg, var(--accent), var(--accent2)); }
+.switch::after {
+  content: ""; position: absolute; top: 2.5px; left: 3px;
+  width: 18px; height: 18px; border-radius: 50%; background: #fff;
+  transition: .25s;
+}
+.switch.on::after { left: 21px; }
+.btn {
+  border: 1px solid var(--panel-border); background: var(--panel);
+  color: var(--text); padding: 7px 14px; border-radius: 9px;
+  font-size: 13px; cursor: pointer; transition: .2s;
+}
+.btn:hover { background: rgba(255,255,255,.1); border-color: rgba(255,255,255,.2); }
+
+/* ---------- 统计卡片 ---------- */
+.stats {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 12px; padding: 16px 22px 4px; flex-shrink: 0;
+}
+.stat {
+  background: var(--panel); border: 1px solid var(--panel-border);
+  border-radius: 13px; padding: 13px 16px;
+  transition: .2s;
+}
+.stat:hover { transform: translateY(-2px); border-color: rgba(255,255,255,.16); }
+.stat .num { font-size: 23px; font-weight: 700; font-family: var(--mono); }
+.stat .lbl { font-size: 11.5px; color: var(--text-dim); margin-top: 3px; }
+.stat.c-start  .num { color: var(--accent); }
+.stat.c-download .num { color: var(--cyan); }
+.stat.c-upload .num { color: var(--purple); }
+.stat.c-done   .num { color: var(--green); }
+.stat.c-warn   .num { color: var(--yellow); }
+.stat.c-error  .num, .stat.c-delete .num { color: var(--red); }
+
+/* ---------- 主体布局 ---------- */
+.main { display: flex; flex: 1; min-height: 0; padding: 14px 22px 20px; gap: 16px; }
+
+/* 日期侧栏 */
+.sidebar {
+  width: 210px; flex-shrink: 0; display: flex; flex-direction: column;
+  background: var(--panel); border: 1px solid var(--panel-border);
+  border-radius: 15px; overflow: hidden;
+}
+.sidebar h2 {
+  font-size: 12px; color: var(--text-dim); font-weight: 600;
+  padding: 13px 16px 9px; letter-spacing: 1px;
+}
+.date-list { overflow-y: auto; flex: 1; padding: 0 8px 10px; }
+.date-item {
+  padding: 10px 12px; border-radius: 10px; cursor: pointer;
+  display: flex; flex-direction: column; gap: 3px; transition: .15s;
+  border: 1px solid transparent;
+}
+.date-item:hover { background: rgba(255,255,255,.05); }
+.date-item.active {
+  background: linear-gradient(135deg, rgba(91,140,255,.18), rgba(139,108,255,.14));
+  border-color: rgba(91,140,255,.35);
+}
+.date-item .d { font-size: 13.5px; font-weight: 600; font-family: var(--mono); }
+.date-item .meta { font-size: 11px; color: var(--text-faint); }
+
+/* 日志区 */
+.log-panel {
+  flex: 1; min-width: 0; display: flex; flex-direction: column;
+  background: var(--panel); border: 1px solid var(--panel-border);
+  border-radius: 15px; overflow: hidden;
+}
+.toolbar {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  padding: 12px 16px; border-bottom: 1px solid var(--panel-border);
+}
+.search {
+  flex: 1; min-width: 180px; max-width: 340px;
+  display: flex; align-items: center; gap: 8px;
+  background: rgba(255,255,255,.06); border: 1px solid var(--panel-border);
+  border-radius: 10px; padding: 8px 13px; transition: .2s;
+}
+.search:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(91,140,255,.15); }
+.search input {
+  background: none; border: none; outline: none; color: var(--text);
+  font-size: 13px; width: 100%;
+}
+.search input::placeholder { color: var(--text-faint); }
+.chips { display: flex; gap: 7px; flex-wrap: wrap; }
+.chip {
+  padding: 5.5px 12px; border-radius: 20px; font-size: 12px; cursor: pointer;
+  border: 1px solid var(--panel-border); color: var(--text-dim);
+  background: rgba(255,255,255,.03); transition: .18s; user-select: none;
+  display: flex; align-items: center; gap: 5px;
+}
+.chip .cnt { font-size: 10.5px; opacity: .75; font-family: var(--mono); }
+.chip:hover { color: var(--text); }
+.chip.active { color: var(--text); border-color: currentColor; }
+
+.chip.t-download.active { color: var(--cyan);   background: rgba(77,214,232,.1); }
+.chip.t-upload.active   { color: var(--purple); background: rgba(177,140,255,.1); }
+.chip.t-done.active     { color: var(--green);  background: rgba(61,220,151,.1); }
+.chip.t-warn.active     { color: var(--yellow); background: rgba(255,200,87,.1); }
+.chip.t-error.active, .chip.t-delete.active { color: var(--red); background: rgba(255,107,107,.1); }
+.chip.t-start.active    { color: var(--accent); background: rgba(91,140,255,.1); }
+.chip.t-other.active    { color: var(--text);   background: rgba(255,255,255,.08); }
+
+/* 日志滚动区 */
+.log-scroll { flex: 1; overflow-y: auto; padding: 8px 0 14px; font-family: var(--mono); }
+.log-scroll::-webkit-scrollbar, .date-list::-webkit-scrollbar { width: 9px; }
+.log-scroll::-webkit-scrollbar-thumb, .date-list::-webkit-scrollbar-thumb {
+  background: rgba(255,255,255,.12); border-radius: 6px; border: 2px solid transparent; background-clip: content-box;
+}
+.log-line {
+  display: flex; align-items: baseline; gap: 12px;
+  padding: 5px 18px; font-size: 12.8px; line-height: 1.55;
+  border-left: 2.5px solid transparent;
+  animation: fadeIn .25s ease;
+}
+@keyframes fadeIn { from { opacity: 0; transform: translateY(3px); } }
+.log-line:hover { background: rgba(255,255,255,.035); }
+.log-line .t { color: var(--text-faint); font-size: 11.8px; flex-shrink: 0; width: 86px; }
+.badge {
+  flex-shrink: 0; font-size: 10.5px; padding: 1.5px 8px; border-radius: 6px;
+  font-family: -apple-system, "Microsoft YaHei", sans-serif; font-weight: 600;
+  width: 40px; text-align: center;
+}
+.log-line .msg { word-break: break-all; color: var(--text); }
+.log-line .msg .hl { background: rgba(255,200,87,.32); border-radius: 3px; color: #ffe9b3; }
+
+.log-line.t-start    { border-left-color: var(--accent); }
+.log-line.t-download { border-left-color: var(--cyan); }
+.log-line.t-upload   { border-left-color: var(--purple); }
+.log-line.t-done     { border-left-color: var(--green); }
+.log-line.t-warn     { border-left-color: var(--yellow); background: rgba(255,200,87,.045); }
+.log-line.t-error, .log-line.t-delete { border-left-color: var(--red); background: rgba(255,107,107,.05); }
+
+.badge.t-start    { color: var(--accent);  background: rgba(91,140,255,.14); }
+.badge.t-download { color: var(--cyan);    background: rgba(77,214,232,.14); }
+.badge.t-upload   { color: var(--purple);  background: rgba(177,140,255,.14); }
+.badge.t-done     { color: var(--green);   background: rgba(61,220,151,.14); }
+.badge.t-warn     { color: var(--yellow);  background: rgba(255,200,87,.14); }
+.badge.t-error, .badge.t-delete { color: var(--red); background: rgba(255,107,107,.14); }
+.badge.t-other    { color: var(--text-dim); background: rgba(255,255,255,.07); }
+
+.empty {
+  padding: 70px 20px; text-align: center; color: var(--text-faint); font-size: 13.5px;
+  font-family: -apple-system, "Microsoft YaHei", sans-serif;
+}
+.empty .big { font-size: 42px; margin-bottom: 14px; opacity: .5; }
+
+/* 底部跟随提示 */
+.follow-tip {
+  position: absolute; bottom: 84px; left: 50%; transform: translateX(-50%);
+  background: linear-gradient(135deg, var(--accent), var(--accent2));
+  color: #fff; font-size: 12px; padding: 7px 16px; border-radius: 20px;
+  cursor: pointer; box-shadow: 0 4px 16px rgba(91,140,255,.4);
+  display: none; z-index: 5; border: none; font-family: inherit;
+}
+.log-panel { position: relative; }
+
+@media (max-width: 760px) {
+  .sidebar { width: 150px; }
+  .stats { grid-template-columns: repeat(3, 1fr); }
+  .log-line .t { width: 70px; font-size: 10.5px; }
+}
+</style>
+</head>
+<body>
+
+<header>
+  <div class="logo">📜</div>
+  <div class="title-block">
+    <h1>后端日志监控</h1>
+    <p id="dirText">日志目录加载中…</p>
+  </div>
+  <div class="header-right">
+    <div class="live-dot" id="liveDot"></div>
+    <span class="status-text" id="statusText">自动刷新中</span>
+    <div class="switch on" id="autoSwitch" title="自动刷新开关"></div>
+    <button class="btn" id="refreshBtn">刷新</button>
+  </div>
+</header>
+
+<div class="stats" id="stats"></div>
+
+<div class="main">
+  <aside class="sidebar">
+    <h2>日期</h2>
+    <div class="date-list" id="dateList"></div>
+  </aside>
+  <section class="log-panel">
+    <div class="toolbar">
+      <div class="search">🔍<input id="searchInput" placeholder="搜索日志内容…"></div>
+      <div class="chips" id="chips"></div>
+    </div>
+    <button class="follow-tip" id="followBtn">↓ 跳到最新日志</button>
+    <div class="log-scroll" id="logScroll"><div class="empty"><div class="big">📡</div>正在连接后端…</div></div>
+  </section>
+</div>
+
+<script>
+const state = {
+  dates: [],
+  current: null,        // 当前选中日期
+  lines: [],            // 当前日期全部日志
+  filterTypes: new Set(),
+  keyword: '',
+  auto: true,
+  total: 0,
+};
+
+const $ = id => document.getElementById(id);
+const esc = s => s.replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmtSize = n => n < 1024 ? n + ' B' : n < 1048576 ? (n/1024).toFixed(1) + ' KB' : (n/1048576).toFixed(1) + ' MB';
+const fmtTime = ts => new Date(ts).toLocaleTimeString('zh-CN', { hour12: false });
+
+const TYPE_DEFS = [
+  ['start','启动'], ['download','下载'], ['upload','上传'],
+  ['done','完成'], ['warn','警告'], ['delete','删除'],
+  ['error','错误'], ['other','其他'],
+];
+
+// ---------- 数据获取 ----------
+async function fetchDates() {
+  const r = await fetch('/api/dates');
+  const data = await r.json();
+  $('dirText').textContent = '日志目录：' + data.dir;
+  state.dates = data.dates;
+  renderDates();
+  renderStats();
+  if (!state.current && data.dates.length) {
+    state.current = data.dates[0].date;
+    await fetchLogs(state.current, true);
+  }
+  renderDates();
+}
+
+async function fetchLogs(date, scrollToBottom) {
+  const r = await fetch('/api/logs?date=' + date);
+  if (!r.ok) { state.lines = []; renderLogs(); return; }
+  const data = await r.json();
+  const prevCount = state.lines.length;
+  state.lines = data.lines;
+  state.total = data.total;
+  renderLogs();
+  renderChips();
+  if (scrollToBottom || atBottom()) scrollBottom();
+  updateStatus('已同步 ' + fmtTime(Date.now()) + ' · ' + data.total + ' 条');
+}
+
+// ---------- 渲染 ----------
+function renderStats() {
+  const agg = {};
+  let total = 0;
+  for (const d of state.dates) {
+    for (const [k, v] of Object.entries(d.counts || {})) agg[k] = (agg[k] || 0) + v;
+    total += d.count;
+  }
+  const today = state.dates[0];
+  const items = [
+    ['c-download', total, '日志总数'],
+    ['c-start', today ? today.count : 0, '最新一天日志'],
+    ['c-download', agg.download || 0, '下载请求'],
+    ['c-upload', agg.upload || 0, '上传操作'],
+    ['c-done', agg.done || 0, '完成事件'],
+    ['c-warn', agg.warn || 0, '警告'],
+    ['c-error', (agg.error || 0) + (agg.delete || 0), '错误/删除'],
+  ];
+  $('stats').innerHTML = items.map(([cls, num, lbl]) =>
+    `<div class="stat ${cls}"><div class="num">${num}</div><div class="lbl">${lbl}</div></div>`
+  ).join('');
+}
+
+function renderDates() {
+  $('dateList').innerHTML = state.dates.map(d => `
+    <div class="date-item ${d.date === state.current ? 'active' : ''}" data-date="${d.date}">
+      <span class="d">${d.date}</span>
+      <span class="meta">${d.count} 条 · ${fmtSize(d.size)}</span>
+    </div>`).join('') || '<div class="empty">暂无日志文件</div>';
+  $('dateList').querySelectorAll('.date-item').forEach(el => {
+    el.onclick = async () => {
+      state.current = el.dataset.date;
+      state.lines = [];
+      renderDates();
+      await fetchLogs(state.current, true);
+    };
+  });
+}
+
+function renderChips() {
+  const counts = {};
+  for (const l of state.lines) counts[l.type] = (counts[l.type] || 0) + 1;
+  $('chips').innerHTML = TYPE_DEFS.map(([key, label]) => `
+    <div class="chip t-${key} ${state.filterTypes.has(key) ? 'active' : ''}" data-type="${key}">
+      ${label} <span class="cnt">${counts[key] || 0}</span>
+    </div>`).join('');
+  $('chips').querySelectorAll('.chip').forEach(el => {
+    el.onclick = () => {
+      const t = el.dataset.type;
+      state.filterTypes.has(t) ? state.filterTypes.delete(t) : state.filterTypes.add(t);
+      renderChips(); renderLogs();
+    };
+  });
+}
+
+function highlight(msg, kw) {
+  const safe = esc(msg);
+  if (!kw) return safe;
+  const re = new RegExp(kw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
+  return safe.replace(re, m => `<span class="hl">${m}</span>`);
+}
+
+function renderLogs() {
+  const kw = state.keyword.trim();
+  const filtered = state.lines.filter(l => {
+    if (state.filterTypes.size && !state.filterTypes.has(l.type)) return false;
+    if (kw && !l.msg.toLowerCase().includes(kw.toLowerCase())) return false;
+    return true;
+  });
+  if (!filtered.length) {
+    $('logScroll').innerHTML = `<div class="empty"><div class="big">🗒️</div>${state.lines.length ? '没有匹配的日志' : '该日期暂无日志'}</div>`;
+    return;
+  }
+  $('logScroll').innerHTML = filtered.map(l => `
+    <div class="log-line t-${l.type}">
+      <span class="t">${l.time || '--:--:--'}</span>
+      <span class="badge t-${l.type}">${l.label}</span>
+      <span class="msg">${highlight(l.msg, kw)}</span>
+    </div>`).join('');
+}
+
+function updateStatus(text) { $('statusText').textContent = text; }
+
+// ---------- 滚动 ----------
+function atBottom() {
+  const el = $('logScroll');
+  return el.scrollHeight - el.scrollTop - el.clientHeight < 60;
+}
+function scrollBottom() {
+  const el = $('logScroll');
+  el.scrollTop = el.scrollHeight;
+}
+$('logScroll').addEventListener('scroll', () => {
+  $('followBtn').style.display = atBottom() ? 'none' : 'block';
+});
+$('followBtn').onclick = () => { scrollBottom(); $('followBtn').style.display = 'none'; };
+
+// ---------- 交互 ----------
+$('searchInput').addEventListener('input', e => { state.keyword = e.target.value; renderLogs(); });
+$('refreshBtn').onclick = async () => { await fetchDates(); if (state.current) await fetchLogs(state.current, false); };
+$('autoSwitch').onclick = () => {
+  state.auto = !state.auto;
+  $('autoSwitch').classList.toggle('on', state.auto);
+  $('liveDot').style.animationPlayState = state.auto ? 'running' : 'paused';
+  $('liveDot').style.opacity = state.auto ? 1 : .35;
+  updateStatus(state.auto ? '自动刷新中' : '已暂停自动刷新');
+};
+
+// ---------- 自动刷新 ----------
+let timer = null;
+function startPolling() {
+  clearInterval(timer);
+  timer = setInterval(async () => {
+    if (!state.auto) return;
+    try {
+      await fetchDates();
+      if (state.current) {
+        const atB = atBottom();
+        await fetchLogs(state.current, false);
+        if (atB) scrollBottom();
+      }
+    } catch (_) { updateStatus('连接失败，重试中…'); }
+  }, 5000);
+}
+
+(async function init() {
+  await fetchDates();
+  startPolling();
+})();
+</script>
+</body>
+</html>
