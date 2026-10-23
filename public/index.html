@@ -170,6 +170,31 @@ header {
 .chip.t-start.active    { color: var(--accent); background: rgba(91,140,255,.1); }
 .chip.t-other.active    { color: var(--text);   background: rgba(255,255,255,.08); }
 
+.global-chip { flex-shrink: 0; }
+.global-chip.active {
+  color: #fff; border-color: transparent;
+  background: linear-gradient(135deg, var(--accent), var(--accent2));
+  box-shadow: 0 2px 12px rgba(91,140,255,.35);
+}
+
+/* 全局搜索结果中的日期标签 */
+.date-tag {
+  flex-shrink: 0; font-size: 10.5px; padding: 1.5px 7px; border-radius: 6px;
+  color: var(--accent); background: rgba(91,140,255,.12);
+  cursor: pointer; font-family: var(--mono); transition: .15s;
+  border: 1px solid rgba(91,140,255,.25);
+}
+.date-tag:hover { background: rgba(91,140,255,.3); color: #fff; }
+
+/* 日期分组标题 */
+.group-head {
+  display: flex; align-items: center; gap: 10px;
+  padding: 12px 18px 4px; font-size: 12px; color: var(--text-dim);
+  font-family: var(--mono); font-weight: 600;
+}
+.group-head::after { content: ""; flex: 1; height: 1px; background: var(--panel-border); }
+.group-head .gc { color: var(--accent); }
+
 /* 日志滚动区 */
 .log-scroll { flex: 1; overflow-y: auto; padding: 8px 0 14px; font-family: var(--mono); }
 .log-scroll::-webkit-scrollbar, .date-list::-webkit-scrollbar { width: 9px; }
@@ -256,7 +281,8 @@ header {
   </aside>
   <section class="log-panel">
     <div class="toolbar">
-      <div class="search">🔍<input id="searchInput" placeholder="搜索日志内容…"></div>
+      <div class="search">🔍<input id="searchInput" placeholder="搜索当前日期日志…"></div>
+      <div class="chip global-chip" id="globalChip" title="跨所有日期搜索">🌐 全部日期</div>
       <div class="chips" id="chips"></div>
     </div>
     <button class="follow-tip" id="followBtn">↓ 跳到最新日志</button>
@@ -273,6 +299,8 @@ const state = {
   keyword: '',
   auto: true,
   total: 0,
+  global: false,        // 全局搜索模式（跨所有日期）
+  globalResults: null,  // 全局搜索结果
 };
 
 const $ = id => document.getElementById(id);
@@ -308,7 +336,7 @@ async function fetchLogs(date, scrollToBottom) {
   const prevCount = state.lines.length;
   state.lines = data.lines;
   state.total = data.total;
-  renderLogs();
+  if (!state.globalResults) renderLogs();   // 全局搜索结果展示中时不覆盖
   renderChips();
   if (scrollToBottom || atBottom()) scrollBottom();
   updateStatus('已同步 ' + fmtTime(Date.now()) + ' · ' + data.total + ' 条');
@@ -347,6 +375,7 @@ function renderDates() {
     el.onclick = async () => {
       state.current = el.dataset.date;
       state.lines = [];
+      state.globalResults = null;   // 切换日期时退出全局搜索结果
       renderDates();
       await fetchLogs(state.current, true);
     };
@@ -395,6 +424,66 @@ function renderLogs() {
     </div>`).join('');
 }
 
+// ---------- 全局搜索（跨所有日期） ----------
+async function doGlobalSearch() {
+  const kw = state.keyword.trim();
+  if (!kw) { state.globalResults = null; renderLogs(); return; }
+  updateStatus('正在搜索全部日志…');
+  try {
+    const r = await fetch('/api/search?q=' + encodeURIComponent(kw));
+    if (!r.ok) throw 0;
+    const data = await r.json();
+    // 仅当关键词未变时采纳结果（防止快速输入时的竞态）
+    if (data.q === state.keyword.trim()) {
+      state.globalResults = data.lines;
+      renderGlobalResults();
+    }
+  } catch (_) {
+    updateStatus('搜索失败，请重试');
+  }
+}
+
+function renderGlobalResults() {
+  const kw = state.keyword.trim();
+  const results = (state.globalResults || []).filter(l =>
+    !state.filterTypes.size || state.filterTypes.has(l.type)
+  );
+  if (!results.length) {
+    $('logScroll').innerHTML = `<div class="empty"><div class="big">🔎</div>全部日志中没有匹配「${esc(kw)}」的结果</div>`;
+    updateStatus('全局搜索 · 0 条结果');
+    return;
+  }
+  // 按日期分组（结果本身已按日期从新到旧排列）
+  const html = [];
+  let lastDate = null;
+  for (const l of results) {
+    if (l.date !== lastDate) {
+      lastDate = l.date;
+      const dayCount = results.filter(x => x.date === l.date).length;
+      html.push(`<div class="group-head">📅 ${l.date} · ${dayCount} 条 <button class="date-tag" data-jump="${l.date}" style="margin-left:auto">查看当天 →</button></div>`);
+    }
+    html.push(`
+    <div class="log-line t-${l.type}">
+      <span class="t">${l.time || '--:--:--'}</span>
+      <span class="badge t-${l.type}">${l.label}</span>
+      <span class="msg">${highlight(l.msg, kw)}</span>
+    </div>`);
+  }
+  $('logScroll').innerHTML = html.join('');
+  updateStatus(`全局搜索「${kw}」 · ${results.length} 条结果`);
+  // 点击「查看当天」跳转
+  $('logScroll').querySelectorAll('[data-jump]').forEach(btn => {
+    btn.onclick = () => jumpToDate(btn.dataset.jump);
+  });
+}
+
+async function jumpToDate(date) {
+  state.current = date;
+  state.globalResults = null;
+  renderDates();
+  await fetchLogs(date, true);   // 本地关键词过滤+高亮继续生效
+}
+
 function updateStatus(text) { $('statusText').textContent = text; }
 
 // ---------- 滚动 ----------
@@ -412,7 +501,31 @@ $('logScroll').addEventListener('scroll', () => {
 $('followBtn').onclick = () => { scrollBottom(); $('followBtn').style.display = 'none'; };
 
 // ---------- 交互 ----------
-$('searchInput').addEventListener('input', e => { state.keyword = e.target.value; renderLogs(); });
+let debounceTimer = null;
+$('searchInput').addEventListener('input', e => {
+  state.keyword = e.target.value;
+  clearTimeout(debounceTimer);
+  debounceTimer = setTimeout(() => {
+    if (state.global) {
+      state.keyword.trim() ? doGlobalSearch() : (state.globalResults = null, renderLogs());
+    } else {
+      renderLogs();
+    }
+  }, 250);
+});
+
+$('globalChip').onclick = () => {
+  state.global = !state.global;
+  $('globalChip').classList.toggle('active', state.global);
+  $('searchInput').placeholder = state.global ? '搜索全部日期的日志…' : '搜索当前日期日志…';
+  if (state.global && state.keyword.trim()) {
+    doGlobalSearch();
+  } else {
+    state.globalResults = null;
+    renderLogs();
+  }
+};
+
 $('refreshBtn').onclick = async () => { await fetchDates(); if (state.current) await fetchLogs(state.current, false); };
 $('autoSwitch').onclick = () => {
   state.auto = !state.auto;

@@ -139,6 +139,22 @@ const server = http.createServer((req, res) => {
     return json(res, 200, { date, total: lines.length, lines });
   }
 
+  if (p === '/api/search') {
+    // 全库搜索：跨所有日期查找（q=关键词，type=可选类型过滤）
+    const q = (u.searchParams.get('q') || '').trim().toLowerCase();
+    const type = u.searchParams.get('type') || '';
+    if (!q) return json(res, 400, { error: '缺少关键词 q' });
+    const results = [];
+    for (const d of listDates()) {           // 日期从新到旧
+      for (const l of readLog(d.date) || []) {
+        if (!l.msg.toLowerCase().includes(q)) continue;
+        if (type && l.type !== type) continue;
+        results.push(l);
+      }
+    }
+    return json(res, 200, { q, total: results.length, lines: results });
+  }
+
   // 静态文件
   let file = p === '/' ? '/index.html' : p;
   file = path.normalize(file).replace(/^([.][.][\\/])+/, '');
