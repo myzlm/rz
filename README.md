@@ -1,31 +1,34 @@
-# rz — 后端日志查看站
+# rz — 后端日志查看站（GitHub Pages）
 
-读取本地后端（`D:\wj`）写入的云盘事件日志 `logs/drive_log_YYYY-MM-DD.txt`，并以美观的暗色网页实时展示。
+纯静态前端，托管在 GitHub Pages：**https://myzlm.github.io/rz/**
 
-## 特性
+页面不落地任何数据，所有日志数据通过 API 实时读取自后端：
 
-- 📅 按日期浏览所有日志文件
-- 🔍 实时搜索 + 按类型筛选（启动 / 下载 / 上传 / 完成 / 警告 / 删除…）
-- 📊 顶部统计卡片（日志总数、下载请求、警告等）
-- ⚡ 每 5 秒自动刷新，可开关
-- 🚫 零依赖：只用 Node 内置模块，`node server.js` 即可运行
-
-## 启动
-
-```bash
-node server.js
-# 默认 http://localhost:3002
+```
+https://myzlm.serveousercontent.com/api/logsite/*
 ```
 
-环境变量（可选）：
+（该接口由 `D:\wj\server.js` 融合提供，见仓库 `server/server.js` 的同款实现；接口不可达时前端自动回退尝试 `http://localhost:3001`）
 
-| 变量 | 说明 | 默认 |
-|------|------|------|
-| `PORT` | 监听端口 | `3002` |
-| `LOG_DIR` | 日志目录 | 自动探测 `D:\wj\logs` |
-| `HOST` | 监听地址 | `0.0.0.0` |
+## 接口（后端 D:\wj\server.js 内置）
 
-## API
+| 接口 | 说明 |
+|------|------|
+| `GET /api/logsite/dates` | 日志日期列表（大小、条数、分类统计） |
+| `GET /api/logsite/logs?date=YYYY-MM-DD` | 某天全部解析后的日志 |
+| `GET /api/logsite/search?q=&type=` | 跨日期全库搜索 |
+| `GET /logsite` | 后端自带的同款页面（备用入口） |
 
-- `GET /api/dates` — 日志文件列表（日期、大小、条数、分类统计）
-- `GET /api/logs?date=YYYY-MM-DD` — 某天全部解析后的日志
+## 功能
+
+- 📅 按日期浏览、🌐 全部日期跨库搜索（结果按日期分组、可跳转）
+- 🔍 关键词高亮 + 类型筛选（启动/下载/上传/完成/警告/删除…）
+- 📊 统计卡片、⚡ 5 秒自动刷新（可开关）
+
+## 本地调试（可选）
+
+仓库里的 `server/server.js` 是一个零依赖的独立版接口（与后端融合版路由一致），用于脱离 D:\wj 调试：
+
+```bash
+node server/server.js     # http://localhost:3002，默认读取 D:\wj\logs
+```

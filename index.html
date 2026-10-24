@@ -306,20 +306,25 @@ const state = {
 const $ = id => document.getElementById(id);
 const esc = s => s.replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
-// ---------- API 地址：主接口为后端公网域名，同源自动回退 ----------
-const API_PRIMARY = 'https://myzlm.serveousercontent.com';
-let API_BASE = API_PRIMARY;
+// ---------- API 地址：主接口为后端公网域名，逐级回退 ----------
+// 页面托管在 GitHub Pages（https://myzlm.github.io/rz/），纯静态，数据全部来自 API
+const API_BASES = [
+  'https://myzlm.serveousercontent.com',  // 主：Serveo 公网隧道 → 本机后端 3001
+  'http://localhost:3001',                // 备：本机直接访问后端（本机调试用）
+];
+let apiBaseIdx = 0;
 async function apiFetch(path) {
-  try {
-    return await fetch(API_BASE + path);
-  } catch (e) {
-    if (API_BASE !== '') {
-      API_BASE = '';   // 主接口不可达 → 回退同源（本机调试 / 后端自带页面）
-      updateStatus('主接口不可达，已切换同源接口');
-      return fetch(path);
-    }
-    throw e;
+  let lastErr;
+  for (let i = 0; i < API_BASES.length; i++) {
+    const base = API_BASES[(apiBaseIdx + i) % API_BASES.length];
+    try {
+      const r = await fetch(base + path);
+      apiBaseIdx = (apiBaseIdx + i) % API_BASES.length;  // 记住可用的接口
+      return r;
+    } catch (e) { lastErr = e; }
   }
+  updateStatus('接口均不可达：请确认后端已启动且隧道在线');
+  throw lastErr || new Error('所有接口均不可达');
 }
 const fmtSize = n => n < 1024 ? n + ' B' : n < 1048576 ? (n/1024).toFixed(1) + ' KB' : (n/1048576).toFixed(1) + ' MB';
 const fmtTime = ts => new Date(ts).toLocaleTimeString('zh-CN', { hour12: false });
