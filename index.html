@@ -177,6 +177,35 @@ header {
   box-shadow: 0 2px 12px rgba(91,140,255,.35);
 }
 
+/* 筛选下拉面板 */
+.filter-wrap { position: relative; flex-shrink: 0; }
+.filter-chip.has-active {
+  color: var(--yellow); border-color: rgba(255,200,87,.45);
+  background: rgba(255,200,87,.08);
+}
+.filter-panel {
+  display: none; position: absolute; top: calc(100% + 8px); right: 0;
+  width: 240px; z-index: 20;
+  background: #131a29; border: 1px solid rgba(255,255,255,.14);
+  border-radius: 13px; padding: 14px; box-shadow: 0 12px 34px rgba(0,0,0,.5);
+  color-scheme: dark;
+}
+.filter-panel.open { display: block; animation: fadeIn .18s ease; }
+.filter-panel label {
+  display: block; font-size: 11.5px; color: var(--text-dim); margin-bottom: 10px;
+}
+.filter-panel select, .filter-panel input {
+  width: 100%; margin-top: 4px; padding: 6px 9px; border-radius: 8px;
+  background: rgba(255,255,255,.07); border: 1px solid var(--panel-border);
+  color: var(--text); font-size: 12.5px; outline: none;
+}
+.filter-panel select:focus, .filter-panel input:focus { border-color: var(--accent); }
+.filter-panel .row { display: flex; gap: 8px; }
+.filter-panel .row label { flex: 1; }
+.filter-panel .btn {
+  width: 100%; margin-top: 2px; background: rgba(255,255,255,.07);
+}
+
 /* 全局搜索结果中的日期标签 */
 .date-tag {
   flex-shrink: 0; font-size: 10.5px; padding: 1.5px 7px; border-radius: 6px;
@@ -313,6 +342,33 @@ header {
     <div class="toolbar">
       <div class="search">🔍<input id="searchInput" placeholder="搜索当前日期日志…"></div>
       <div class="chip global-chip" id="globalChip" title="跨所有日期搜索">🌐 全部日期</div>
+      <div class="filter-wrap">
+        <div class="chip filter-chip" id="filterBtn" title="时间范围 / 状态码筛选">⚙ 筛选 <span id="filterCount"></span></div>
+        <div class="filter-panel" id="filterPanel">
+          <label>时间范围（相对最新一条日志）
+            <select id="fRange">
+              <option value="all">全部时段</option>
+              <option value="5m">最近 5 分钟</option>
+              <option value="30m">最近 30 分钟</option>
+              <option value="1h">最近 1 小时</option>
+              <option value="6h">最近 6 小时</option>
+            </select>
+          </label>
+          <div class="row">
+            <label>起（时刻）<input type="time" id="fFrom"></label>
+            <label>止（时刻）<input type="time" id="fTo"></label>
+          </div>
+          <label>API 状态码
+            <select id="fStatus">
+              <option value="all">全部</option>
+              <option value="2xx">仅 2xx 成功</option>
+              <option value="4xx">仅 4xx 客户端错误</option>
+              <option value="5xx">仅 5xx 服务器错误</option>
+            </select>
+          </label>
+          <button class="btn" id="fReset">重置筛选</button>
+        </div>
+      </div>
       <div class="chips" id="chips"></div>
     </div>
     <button class="follow-tip" id="followBtn">↓ 跳到最新日志</button>
@@ -332,7 +388,51 @@ const state = {
   total: 0,
   global: false,        // 全局搜索模式（跨所有日期）
   globalResults: null,  // 全局搜索结果
+  filters: { range: 'all', from: '', to: '', status: 'all' },  // 高级筛选
 };
+
+// ---------- 高级筛选 ----------
+const RANGE_SECS = { '5m': 300, '30m': 1800, '1h': 3600, '6h': 21600 };
+const toSec = t => {
+  if (!t) return -1;
+  const [h, m, s] = t.split(':');
+  return (+h) * 3600 + (+m) * 60 + (+parseFloat(s) || 0);
+};
+
+function activeFilterCount() {
+  const f = state.filters;
+  return (f.range !== 'all') + (f.from ? 1 : 0) + (f.to ? 1 : 0) + (f.status !== 'all');
+}
+
+function applyFilters(lines) {
+  const f = state.filters;
+  let out = lines;
+  if (state.filterTypes.size) out = out.filter(l => state.filterTypes.has(l.type));
+  if (f.status !== 'all') {
+    out = out.filter(l => {
+      if (l.type !== 'api') return false;
+      const m = /→\s*(\d{3})/.exec(l.msg);
+      if (!m) return false;
+      const c = m[1][0];
+      return f.status === '2xx' ? c === '2' : f.status === '4xx' ? c === '4' : c === '5';
+    });
+  }
+  if (f.range !== 'all' && out.length) {
+    let last = 0;
+    for (const l of out) last = Math.max(last, toSec(l.time));
+    const cutoff = last - (RANGE_SECS[f.range] || 0);
+    out = out.filter(l => toSec(l.time) >= cutoff);
+  }
+  if (f.from) { const c = toSec(f.from + ':00'); out = out.filter(l => toSec(l.time) >= c); }
+  if (f.to)   { const c = toSec(f.to + ':00');   out = out.filter(l => toSec(l.time) <= c); }
+  return out;
+}
+
+function updateFilterBadge() {
+  const n = activeFilterCount() + state.filterTypes.size;
+  $('filterCount').textContent = n ? `(${n})` : '';
+  $('filterBtn').classList.toggle('has-active', n > 0);
+}
 
 const $ = id => document.getElementById(id);
 const esc = s => s.replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -455,7 +555,8 @@ function renderChips() {
     el.onclick = () => {
       const t = el.dataset.type;
       state.filterTypes.has(t) ? state.filterTypes.delete(t) : state.filterTypes.add(t);
-      renderChips(); renderLogs();
+      renderChips();
+      state.globalResults ? renderGlobalResults() : renderLogs();
     };
   });
 }
@@ -469,13 +570,11 @@ function highlight(msg, kw) {
 
 function renderLogs() {
   const kw = state.keyword.trim();
-  const filtered = state.lines.filter(l => {
-    if (state.filterTypes.size && !state.filterTypes.has(l.type)) return false;
-    if (kw && !l.msg.toLowerCase().includes(kw.toLowerCase())) return false;
-    return true;
-  });
+  let filtered = applyFilters(state.lines);
+  if (kw) filtered = filtered.filter(l => l.msg.toLowerCase().includes(kw.toLowerCase()));
   if (!filtered.length) {
-    $('logScroll').innerHTML = `<div class="empty"><div class="big">🗒️</div>${state.lines.length ? '没有匹配的日志' : '该日期暂无日志'}</div>`;
+    $('logScroll').innerHTML = `<div class="empty"><div class="big">🗒️</div>${state.lines.length ? '没有匹配的日志（试试放宽筛选条件）' : '该日期暂无日志'}</div>`;
+    updateFilterBadge();
     return;
   }
   $('logScroll').innerHTML = filtered.map(l => `
@@ -484,6 +583,7 @@ function renderLogs() {
       <span class="badge t-${l.type}">${l.label}</span>
       <span class="msg">${highlight(l.msg, kw)}</span>
     </div>`).join('');
+  updateFilterBadge();
 }
 
 // ---------- 全局搜索（跨所有日期） ----------
@@ -507,11 +607,10 @@ async function doGlobalSearch() {
 
 function renderGlobalResults() {
   const kw = state.keyword.trim();
-  const results = (state.globalResults || []).filter(l =>
-    !state.filterTypes.size || state.filterTypes.has(l.type)
-  );
+  const results = applyFilters(state.globalResults || []);
   if (!results.length) {
     $('logScroll').innerHTML = `<div class="empty"><div class="big">🔎</div>全部日志中没有匹配「${esc(kw)}」的结果</div>`;
+    updateFilterBadge();
     updateStatus('全局搜索 · 0 条结果');
     return;
   }
@@ -537,6 +636,7 @@ function renderGlobalResults() {
   $('logScroll').querySelectorAll('[data-jump]').forEach(btn => {
     btn.onclick = () => jumpToDate(btn.dataset.jump);
   });
+  updateFilterBadge();
 }
 
 async function jumpToDate(date) {
@@ -577,6 +677,32 @@ document.querySelectorAll('.source-tab').forEach(tab => {
     await fetchDates();   // fetchDates 内部会选中该来源最新日期并加载
   };
 });
+
+// 筛选面板
+$('filterBtn').onclick = e => {
+  e.stopPropagation();
+  $('filterPanel').classList.toggle('open');
+};
+document.addEventListener('click', e => {
+  if (!e.target.closest('.filter-wrap')) $('filterPanel').classList.remove('open');
+});
+function onFilterChange() {
+  state.filters = {
+    range: $('fRange').value,
+    from: $('fFrom').value,
+    to: $('fTo').value,
+    status: $('fStatus').value,
+  };
+  state.globalResults ? renderGlobalResults() : renderLogs();
+}
+$('fRange').onchange = onFilterChange;
+$('fFrom').onchange = onFilterChange;
+$('fTo').onchange = onFilterChange;
+$('fStatus').onchange = onFilterChange;
+$('fReset').onclick = () => {
+  $('fRange').value = 'all'; $('fFrom').value = ''; $('fTo').value = ''; $('fStatus').value = 'all';
+  onFilterChange();
+};
 
 let debounceTimer = null;
 $('searchInput').addEventListener('input', e => {
