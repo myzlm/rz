@@ -29,13 +29,15 @@ function resolveLogDir() {
   return candidates[0];
 }
 const LOG_DIR = resolveLogDir();
-const PUBLIC_DIR = path.join(__dirname, 'public');
+const PUBLIC_DIR = path.join(__dirname, '..');   // 仓库根目录即 Pages 前端
 
 // ---- 日志解析 ----
 // 格式：[2026-10-02 16:09:08.526] 🚀 后端启动 端口 3971 环境 production
 const LINE_RE = /^\[(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2}(?:\.\d+)?)\]\s*(.*)$/;
 
 const TYPE_MAP = [
+  ['[API]', 'api',   'API'],
+  ['[WS]',  'ws',    'WS'],
   ['🚀', 'start',  '启动'],
   ['📥', 'download', '下载'],
   ['📤', 'upload', '上传'],
@@ -47,6 +49,9 @@ const TYPE_MAP = [
   ['❌', 'error',  '错误'],
   ['🧹', 'clean',  '清理'],
 ];
+
+// 来源：sys=sys_log_*.txt（系统日志）/ drive=drive_log_*.txt（云盘日志）
+const SOURCE_PREFIX = { sys: 'sys_log_', drive: 'drive_log_' };
 
 function classify(msg) {
   for (const [emoji, key, label] of TYPE_MAP) {
@@ -75,9 +80,10 @@ function parseFile(content) {
 // ---- 解析缓存（按 mtime 失效） ----
 const cache = new Map(); // file -> { mtime, lines }
 
-function readLog(date) {
+function readLog(date, source) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
-  const file = path.join(LOG_DIR, `drive_log_${date}.txt`);
+  const prefix = SOURCE_PREFIX[source === 'sys' ? 'sys' : 'drive'];
+  const file = path.join(LOG_DIR, `${prefix}${date}.txt`);
   let st;
   try { st = fs.statSync(file); } catch (_) { return null; }
   const hit = cache.get(file);
@@ -103,16 +109,17 @@ function listDates() {
   let files = [];
   try {
     files = fs.readdirSync(LOG_DIR)
-      .filter(f => /^drive_log_(\d{4}-\d{2}-\d{2})\.txt$/.test(f));
+      .map(f => { const m = /^(sys|drive)_log_(\d{4}-\d{2}-\d{2})\.txt$/.exec(f); return m && { source: m[1], date: m[2], f }; })
+      .filter(Boolean);
   } catch (_) {}
-  return files.map(f => {
-    const date = f.match(/^drive_log_(\d{4}-\d{2}-\d{2})\.txt$/)[1];
+  const items = files.map(({ source, date, f }) => {
     const st = fs.statSync(path.join(LOG_DIR, f));
-    const lines = readLog(date) || [];
+    const lines = readLog(date, source) || [];
     const counts = {};
     for (const l of lines) counts[l.type] = (counts[l.type] || 0) + 1;
-    return { date, size: st.size, count: lines.length, counts, mtime: st.mtimeMs };
-  }).sort((a, b) => b.date.localeCompare(a.date));
+    return { date, source, size: st.size, count: lines.length, counts, mtime: st.mtimeMs };
+  });
+  return items.sort((a, b) => b.date.localeCompare(a.date) || a.source.localeCompare(b.source));
 }
 
 const MIME = {
@@ -134,19 +141,22 @@ const server = http.createServer((req, res) => {
 
   if (p === '/api/logsite/logs') {
     const date = u.searchParams.get('date');
-    const lines = date ? readLog(date) : null;
-    if (!lines) return json(res, 404, { error: '未找到该日期的日志', date });
-    return json(res, 200, { date, total: lines.length, lines });
+    const source = u.searchParams.get('source') || 'drive';
+    const lines = date ? readLog(date, source) : null;
+    if (!lines) return json(res, 404, { error: '未找到该日期的日志', date, source });
+    return json(res, 200, { date, source, total: lines.length, lines });
   }
 
   if (p === '/api/logsite/search') {
-    // 全库搜索：跨所有日期查找（q=关键词，type=可选类型过滤）
+    // 全库搜索：跨所有日期查找（q=关键词，type=可选类型过滤，source=sys|drive|all）
     const q = (u.searchParams.get('q') || '').trim().toLowerCase();
     const type = u.searchParams.get('type') || '';
+    const source = u.searchParams.get('source') || 'all';
     if (!q) return json(res, 400, { error: '缺少关键词 q' });
     const results = [];
     for (const d of listDates()) {           // 日期从新到旧
-      for (const l of readLog(d.date) || []) {
+      if (source !== 'all' && d.source !== source) continue;
+      for (const l of readLog(d.date, d.source) || []) {
         if (!l.msg.toLowerCase().includes(q)) continue;
         if (type && l.type !== type) continue;
         results.push(l);
@@ -159,6 +169,7 @@ const server = http.createServer((req, res) => {
   if (p === '/logsite' || p === '/logsite.html') p = '/';
   let file = p === '/' ? '/index.html' : p;
   file = path.normalize(file).replace(/^([.][.][\\/])+/, '');
+  if (file.includes('.git')) { res.writeHead(403); return res.end('Forbidden'); }
   const full = path.join(PUBLIC_DIR, file);
   if (!full.startsWith(PUBLIC_DIR)) { res.writeHead(403); return res.end('Forbidden'); }
   fs.readFile(full, (err, data) => {

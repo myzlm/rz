@@ -233,6 +233,32 @@ header {
 .badge.t-error, .badge.t-delete { color: var(--red); background: rgba(255,107,107,.14); }
 .badge.t-other    { color: var(--text-dim); background: rgba(255,255,255,.07); }
 
+/* API / WS 专属配色 */
+.log-line.t-api { border-left-color: #38bdf8; }
+.log-line.t-ws  { border-left-color: #94a3b8; }
+.badge.t-api    { color: #38bdf8; background: rgba(56,189,248,.14); }
+.badge.t-ws     { color: #94a3b8; background: rgba(148,163,184,.14); }
+.chip.t-api.active { color: #38bdf8; background: rgba(56,189,248,.1); }
+.chip.t-ws.active  { color: #94a3b8; background: rgba(148,163,184,.1); }
+.stat.c-api  .num { color: #38bdf8; }
+
+/* 来源切换（系统 / 云盘） */
+.source-tabs {
+  display: flex; gap: 6px; padding: 12px 12px 0;
+}
+.source-tab {
+  flex: 1; text-align: center; padding: 7px 0; border-radius: 9px;
+  font-size: 12.5px; cursor: pointer; color: var(--text-dim);
+  background: rgba(255,255,255,.04); border: 1px solid var(--panel-border);
+  transition: .18s; user-select: none;
+}
+.source-tab.active {
+  color: #fff; border-color: transparent;
+  background: linear-gradient(135deg, var(--accent), var(--accent2));
+  box-shadow: 0 2px 10px rgba(91,140,255,.3);
+}
+.sidebar h2 { padding-top: 10px; }
+
 .empty {
   padding: 70px 20px; text-align: center; color: var(--text-faint); font-size: 13.5px;
   font-family: -apple-system, "Microsoft YaHei", sans-serif;
@@ -276,6 +302,10 @@ header {
 
 <div class="main">
   <aside class="sidebar">
+    <div class="source-tabs">
+      <div class="source-tab active" data-source="sys">系统日志</div>
+      <div class="source-tab" data-source="drive">云盘日志</div>
+    </div>
     <h2>日期</h2>
     <div class="date-list" id="dateList"></div>
   </aside>
@@ -294,6 +324,7 @@ header {
 const state = {
   dates: [],
   current: null,        // 当前选中日期
+  source: 'sys',        // 日志来源：sys=系统日志([API]等) / drive=云盘日志
   lines: [],            // 当前日期全部日志
   filterTypes: new Set(),
   keyword: '',
@@ -330,9 +361,9 @@ const fmtSize = n => n < 1024 ? n + ' B' : n < 1048576 ? (n/1024).toFixed(1) + '
 const fmtTime = ts => new Date(ts).toLocaleTimeString('zh-CN', { hour12: false });
 
 const TYPE_DEFS = [
-  ['start','启动'], ['download','下载'], ['upload','上传'],
+  ['api','API'], ['start','启动'], ['download','下载'], ['upload','上传'],
   ['done','完成'], ['warn','警告'], ['delete','删除'],
-  ['error','错误'], ['other','其他'],
+  ['error','错误'], ['ws','WS'], ['other','其他'],
 ];
 
 // ---------- 数据获取 ----------
@@ -341,17 +372,23 @@ async function fetchDates() {
   const data = await r.json();
   $('dirText').textContent = '日志目录：' + data.dir;
   state.dates = data.dates;
-  renderDates();
-  renderStats();
-  if (!state.current && data.dates.length) {
-    state.current = data.dates[0].date;
-    await fetchLogs(state.current, true);
+  // 兼容旧后端：无 source 字段视为 drive
+  state.dates.forEach(d => { if (!d.source) d.source = 'drive'; });
+  // 保证当前来源下有选中的日期
+  const srcDates = state.dates.filter(d => d.source === state.source);
+  if (!srcDates.some(d => d.date === state.current)) {
+    state.current = srcDates.length ? srcDates[0].date : null;
+    if (state.current) await fetchLogs(state.current, true);
+    else { state.lines = []; renderLogs(); renderChips(); }
+  } else {
+    await fetchLogs(state.current, false);   // 同步当前日期最新数据
   }
+  renderStats();
   renderDates();
 }
 
 async function fetchLogs(date, scrollToBottom) {
-  const r = await apiFetch('/api/logsite/logs?date=' + date);
+  const r = await apiFetch('/api/logsite/logs?date=' + date + '&source=' + state.source);
   if (!r.ok) { state.lines = []; renderLogs(); return; }
   const data = await r.json();
   const prevCount = state.lines.length;
@@ -367,14 +404,17 @@ async function fetchLogs(date, scrollToBottom) {
 function renderStats() {
   const agg = {};
   let total = 0;
-  for (const d of state.dates) {
+  const srcDates = state.dates.filter(d => d.source === state.source);
+  for (const d of srcDates) {
     for (const [k, v] of Object.entries(d.counts || {})) agg[k] = (agg[k] || 0) + v;
     total += d.count;
   }
-  const today = state.dates[0];
+  const latest = srcDates[0];
+  const srcLabel = state.source === 'sys' ? '系统' : '云盘';
   const items = [
-    ['c-download', total, '日志总数'],
-    ['c-start', today ? today.count : 0, '最新一天日志'],
+    ['c-download', total, srcLabel + '日志总数'],
+    ['c-start', latest ? latest.count : 0, '最新一天日志'],
+    ['c-api', agg.api || 0, 'API 请求'],
     ['c-download', agg.download || 0, '下载请求'],
     ['c-upload', agg.upload || 0, '上传操作'],
     ['c-done', agg.done || 0, '完成事件'],
@@ -387,7 +427,8 @@ function renderStats() {
 }
 
 function renderDates() {
-  $('dateList').innerHTML = state.dates.map(d => `
+  const srcDates = state.dates.filter(d => d.source === state.source);
+  $('dateList').innerHTML = srcDates.map(d => `
     <div class="date-item ${d.date === state.current ? 'active' : ''}" data-date="${d.date}">
       <span class="d">${d.date}</span>
       <span class="meta">${d.count} 条 · ${fmtSize(d.size)}</span>
@@ -451,7 +492,7 @@ async function doGlobalSearch() {
   if (!kw) { state.globalResults = null; renderLogs(); return; }
   updateStatus('正在搜索全部日志…');
   try {
-    const r = await apiFetch('/api/logsite/search?q=' + encodeURIComponent(kw));
+    const r = await apiFetch('/api/logsite/search?q=' + encodeURIComponent(kw) + '&source=' + state.source);
     if (!r.ok) throw 0;
     const data = await r.json();
     // 仅当关键词未变时采纳结果（防止快速输入时的竞态）
@@ -522,6 +563,21 @@ $('logScroll').addEventListener('scroll', () => {
 $('followBtn').onclick = () => { scrollBottom(); $('followBtn').style.display = 'none'; };
 
 // ---------- 交互 ----------
+// 来源切换（系统日志 / 云盘日志）
+document.querySelectorAll('.source-tab').forEach(tab => {
+  tab.onclick = async () => {
+    if (state.source === tab.dataset.source) return;
+    state.source = tab.dataset.source;
+    document.querySelectorAll('.source-tab').forEach(t =>
+      t.classList.toggle('active', t.dataset.source === state.source));
+    state.globalResults = null;
+    state.keyword = ''; $('searchInput').value = '';
+    state.current = null;
+    state.lines = [];
+    await fetchDates();   // fetchDates 内部会选中该来源最新日期并加载
+  };
+});
+
 let debounceTimer = null;
 $('searchInput').addEventListener('input', e => {
   state.keyword = e.target.value;
@@ -547,7 +603,7 @@ $('globalChip').onclick = () => {
   }
 };
 
-$('refreshBtn').onclick = async () => { await fetchDates(); if (state.current) await fetchLogs(state.current, false); };
+$('refreshBtn').onclick = () => fetchDates();
 $('autoSwitch').onclick = () => {
   state.auto = !state.auto;
   $('autoSwitch').classList.toggle('on', state.auto);
@@ -563,12 +619,8 @@ function startPolling() {
   timer = setInterval(async () => {
     if (!state.auto) return;
     try {
-      await fetchDates();
-      if (state.current) {
-        const atB = atBottom();
-        await fetchLogs(state.current, false);
-        if (atB) scrollBottom();
-      }
+      await fetchDates();   // 内部已同步当前日期日志
+      if (atB) scrollBottom();
     } catch (_) { updateStatus('连接失败，重试中…'); }
   }, 5000);
 }
