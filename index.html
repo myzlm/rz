@@ -448,11 +448,20 @@ async function apiFetch(path) {
   let lastErr;
   for (let i = 0; i < API_BASES.length; i++) {
     const base = API_BASES[(apiBaseIdx + i) % API_BASES.length];
-    try {
-      const r = await fetch(base + path);
-      apiBaseIdx = (apiBaseIdx + i) % API_BASES.length;  // 记住可用的接口
-      return r;
-    } catch (e) { lastErr = e; }
+    for (let t = 0; t < 2; t++) {            // 每个接口试 2 次，弱网/隧道抖动更耐受
+      try {
+        const r = await fetch(base + path, { cache: 'no-store' });
+        if (r.status >= 500) {               // 网关 502/503 → 视为不可达，换下一个接口
+          lastErr = new Error('HTTP ' + r.status);
+          break;
+        }
+        apiBaseIdx = (apiBaseIdx + i) % API_BASES.length;  // 记住可用的接口
+        return r;
+      } catch (e) {
+        lastErr = e;
+        if (t === 0) await new Promise(r2 => setTimeout(r2, 1200));
+      }
+    }
   }
   updateStatus('接口均不可达：请确认后端已启动且隧道在线');
   throw lastErr || new Error('所有接口均不可达');
