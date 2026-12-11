@@ -5,7 +5,7 @@
 页面不落地任何数据，所有日志数据通过 API 实时读取自后端：
 
 ```
-https://myzlm.serveousercontent.com/api/logsite/*
+https://zlm.newsunenglish.com:8443/api/logsite/*
 ```
 
 （该接口由 `D:\wj\server.js` 融合提供，见仓库 `server/server.js` 的同款实现；接口不可达时前端自动回退尝试 `http://localhost:3001`）
